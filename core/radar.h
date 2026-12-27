@@ -88,10 +88,17 @@ struct Settings {
   bool page_weather = true;   // which pages a double press (or the page timer) goes round; the radar is always one
   bool page_board = true;
   bool page_log = true;
+  bool iss = false;           // when the space station can be seen: its page, the notices and the live view (see iss.h)
+  bool iss_marker = true;     // on the radar too, whenever it is above the horizon
+  bool iss_evening = true;    // a notice the evening before
+  bool iss_night = true;      // the live view may take over while the screen is dimmed for the night, which is when most passes are
   MapStyle map_style = MapStyle::Dark;
   uint8_t map_brightness = 55;                // percent
   uint32_t grid_color = GRID_GREEN;           // rings, axes, the faint glow behind them, the markings at the top and the sweep: 0xRRGGBB
   uint8_t grid_brightness = 100;              // percent; the markings and the sweep keep theirs
+  uint8_t iss_min_el = 15;                    // degrees: passes that stay lower than this get no notice
+  int16_t iss_from_min = 20 * 60, iss_until_min = 22 * 60;   // when the evening notice is up: local minutes after midnight
+  uint8_t iss_notice_min = 30, iss_show_min = 10;   // how long before a pass the notice and the live view come (0: not at all)
   uint8_t max_aircraft = 10;                  // show at most this many, nearest home first (up to MAX_AIRCRAFT)
   uint8_t font = 0;                           // index into FONTS
   uint8_t map_detail = 0;                     // extra map zoom levels: 0 normal, 1 sharper (smaller labels, more to download)
@@ -159,6 +166,7 @@ struct Radar {
   int16_t clock_min = -1;                       // minutes since midnight to show as the time, or -1 if not known; set by the caller
   bool clock_utc = false;                       // the time is UTC, not local: shown with a Z
   char alert[24] = "", alert2[40] = "";         // two lines of notice at the top; empty for none (see alert.h)
+  bool notice_up = false, notice_clear = false; // a notice is showing that one press clears; and it has been pressed (see iss.h)
   uint8_t alert_style = 0;                      // 0: an emergency, red and flashing. 1: a visitor, amber and steady
   uint8_t page = 0;                             // which page is showing (a Page; 0 is the radar)
   uint32_t page_since_ms = 0;

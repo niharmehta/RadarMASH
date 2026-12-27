@@ -5,6 +5,7 @@
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <thread>
 #include <time.h>
@@ -64,6 +65,7 @@ void Live::run() {
     { std::lock_guard<std::mutex> lock(*mu_); on = enabled; }
     if (background) background();
     lookupZone();
+    lookupIss();
     if (on) watchWorld();
     if (!on) { std::this_thread::sleep_for(std::chrono::milliseconds(300)); continue; }
     auto began = std::chrono::steady_clock::now();
@@ -156,6 +158,43 @@ void Live::lookupZone() {
   std::lock_guard<std::mutex> lock(*mu_);
   if (ok) { wx = fresh; zone_known = true; zone_min = fresh.utc_offset_min; }
   else { if (moved) { zone_known = false; wx = Weather(); } zone_at_ = now - WEATHER_EVERY_S + 300; }   // try again in five minutes
+}
+
+// The space station: its orbit twice a day, the clouds every hour, and the passes when either the orbit or the position is
+// new, and a few times a day so that the list always reaches as far ahead.
+void Live::lookupIss() {
+  std::string ua; bool verify, want; double lat, lon;
+  const long now = (long)time(nullptr);
+  { std::lock_guard<std::mutex> lock(*mu_); want = iss_wanted && iss; lat = zone_lat; lon = zone_lon; ua = user_agent; verify = verify_certs; }
+  if (!want) return;
+  const bool moved = lat != iss_lat_ || lon != iss_lon_;
+  iss_lat_ = lat; iss_lon_ = lon;
+  bool fresh = moved;
+  std::string body;
+  if (now - orbit_at_ >= ISS_ORBIT_EVERY_S) {
+    bool ok = httpGet(ISS_ORBIT, ua, body, verify) && parseOrbit(body.data(), body.size(), iss_work_.orbit);
+    orbit_at_ = now - ISS_ORBIT_EVERY_S + orbitAgainIn(body.empty() ? 0 : 403, ok);      // curl does not say which answer it was
+    if (!ok && !iss_work_.orbit.ok) ok = httpGet(ISS_ORBIT_BACKUP, ua, body, verify) && parseOrbit(body.data(), body.size(), iss_work_.orbit);
+    fresh |= ok;
+    std::lock_guard<std::mutex> lock(*mu_);
+    iss->no_orbit = !iss_work_.orbit.ok;
+  }
+  if (moved || now - clouds_at_ >= ISS_CLOUDS_EVERY_S) {
+    std::string url = ISS_CLOUDS;
+    char num[32];
+    snprintf(num, sizeof num, "%.2f", lat); replaceAll(url, "{lat}", num);
+    snprintf(num, sizeof num, "%.2f", lon); replaceAll(url, "{lon}", num);
+    const bool ok = httpGet(url, ua, body, verify) && parseClouds(body.data(), body.size(), iss_work_);
+    clouds_at_ = ok ? now : now - ISS_CLOUDS_EVERY_S + 300;
+    if (ok) { std::lock_guard<std::mutex> lock(*mu_); memcpy(iss->cloud, iss_work_.cloud, sizeof iss->cloud); iss->clouds = iss_work_.clouds; iss->cloud_from = iss_work_.cloud_from; }
+  }
+  if (!iss_work_.orbit.ok || !(fresh || now - passes_at_ >= 6 * 3600)) return;
+  passes_at_ = now;
+  iss_work_.search(lat, lon, now + time_shift - 600);                        // from a little way back, in case one is on
+  while (!iss_work_.more(500)) {}
+  std::lock_guard<std::mutex> lock(*mu_);
+  iss->orbit = iss_work_.orbit; iss->n = iss_work_.n; iss->track_for = 0;
+  memcpy(iss->pass, iss_work_.pass, sizeof iss->pass);
 }
 
 bool Live::airport(const std::string &icao, const std::string &ua, bool verify, Airport &out) {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "radar.h"
 #include "alert.h"
+#include "iss.h"
 #include "pages.h"
 #include <math.h>
 #include <stdio.h>
@@ -49,7 +50,8 @@ const Toggle TOGGLES[] = {
   {"logos", "Airline logos", &Settings::logos}, {"clock", "Clock", &Settings::clock}, {"clock_back", "Clock background", &Settings::clock_back}, {"alerts", "Emergency alerts", &Settings::alerts},
   {"visitors", "Unusual visitor notice", &Settings::visitors}, {"visitor_heli", "Notice helicopters too", &Settings::visitor_heli},
   {"auto_range", "Range follows nearest", &Settings::auto_range}, {"page_weather", "Weather page", &Settings::page_weather},
-  {"page_board", "Airport board page", &Settings::page_board}, {"page_log", "Overhead log page", &Settings::page_log},
+  {"page_board", "Airport board page", &Settings::page_board}, {"iss", "ISS passes", &Settings::iss}, {"iss_marker", "ISS: on the radar", &Settings::iss_marker}, {"iss_evening", "ISS: evening before", &Settings::iss_evening}, {"iss_night", "ISS: live view at night", &Settings::iss_night},
+  {"page_log", "Overhead log page", &Settings::page_log},
 };
 const int TOGGLE_COUNT = (int)(sizeof TOGGLES / sizeof TOGGLES[0]);
 
@@ -880,6 +882,8 @@ HOT void Radar::draw(Canvas &c) const {
   else snprintf(label, sizeof label, "%d km", (int)range_km);
   c.text((int)CENTRE + 5, (int)(CENTRE - RADAR_RADIUS) + 6, label, 1, markingColor(set));
   c.text((int)CENTRE - 11, (int)(CENTRE - RADAR_RADIUS) + 6, "N", 1, markingColor(set));
+
+  if (pages && pages->iss) drawIssMarker(c, *this, *pages->iss);     // under the aircraft and their labels
 
   // A strip drawn to a plan comes after a first pass over the very same frame, which has worked all this out already.
   const bool worked_out = c.plan && cache;

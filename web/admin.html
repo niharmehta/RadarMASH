@@ -71,6 +71,20 @@
   </section>
 
   <section>
+    <h2>Space station</h2>
+    <div class="row"><span>ISS passes</span><label><input type="checkbox" data-k="iss"> say when it can be seen from here</label></div>
+    <div class="row"><span>Try it</span><button data-do="page=iss">Show the page</button><button data-do="iss=preview">Preview a pass</button></div>
+    <div class="row"><span>On the radar</span><label><input type="checkbox" data-k="iss_marker"> mark where it is, whenever it is above the horizon</label></div>
+    <p class="hint">Yellow: you could see it now. Orange: perhaps, there is some cloud. Grey: not visible, because of daylight, shadow or cloud.</p>
+    <div class="row"><span>At least</span><input type="number" min="10" max="80" data-k="iss_min_el"><small>degrees up at its highest (90 is overhead)</small></div>
+    <div class="row"><span>Notice</span><input type="number" min="0" max="120" data-k="iss_notice_min"><small>minutes before (0: none)</small></div>
+    <div class="row"><span>Live view</span><input type="number" min="0" max="60" data-k="iss_show_min"><small>minutes before (0: never by itself)</small></div>
+    <div class="row"><span>Evening before</span><label><input type="checkbox" data-k="iss_evening"> a notice from</label><input type="time" data-time="iss_from_min" aria-label="Evening notice from"> to <input type="time" data-time="iss_until_min" aria-label="Evening notice until"></div>
+    <div class="row"><span>At night</span><label><input type="checkbox" data-k="iss_night"> live view even while the screen is dimmed</label></div>
+    <p class="hint">Only passes in a dark sky with the station in sunlight count. Notices come for the bright ones, and only if the clouds allow; press the radar's button once to clear one. Most passes come while the screen is dimmed, just before sunrise or after sunset. The orbit comes from celestrak.org, or wheretheiss.at if that does not answer; your position is not sent there.</p>
+  </section>
+
+  <section>
     <h2>Aircraft</h2>
     <div class="row"><span>Show</span><select data-k="live" data-bool><option value="false">Demo traffic</option><option value="true">Live aircraft</option></select></div>
     <div class="row"><span>Your position</span><input type="number" step="0.0001" placeholder="latitude" id="lat"><input type="number" step="0.0001" placeholder="longitude" id="lon">

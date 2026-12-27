@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/alert.h"
 #include "../core/feed.h"
+#include "../core/iss.h"
 #include "../core/pages.h"
 #include <map>
 #include <mutex>
@@ -25,6 +26,9 @@ struct Live {
   long watch_test_until = 0;    // a pretend emergency is being shown until this time: leave it alone
   bool zone_wanted = false;     // look up the weather and the time zone for zone_lat, zone_lon
   rm::Weather wx;               // result: the weather there (wx.have false until known)
+  bool iss_wanted = false;      // work out when the space station can be seen from zone_lat, zone_lon
+  rm::IssWatch *iss = nullptr;  // where that goes
+  long time_shift = 0;          // seconds: pretend it is another time (for the station's passes)
   void (*after_update)() = nullptr; // called with the lock held, after each fresh list of aircraft has gone in
   double zone_lat = 0, zone_lon = 0;
   bool zone_known = false;      // result: zone_min is minutes ahead of UTC there, now
@@ -55,6 +59,10 @@ private:
   void lookupSome();
   void watchWorld();
   void lookupZone();
+  void lookupIss();
+  rm::IssWatch iss_work_;                               // passes are worked out here and then handed over
+  long orbit_at_ = 0, clouds_at_ = 0, passes_at_ = 0;
+  double iss_lat_ = 1e9, iss_lon_ = 1e9;
   long watched_at_ = 0, zone_at_ = 0;
   double zone_for_lat_ = 1e9, zone_for_lon_ = 1e9;
 };
