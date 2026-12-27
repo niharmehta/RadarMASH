@@ -79,13 +79,21 @@ Named for Radar O'Reilly, who always heard the choppers first.
 - **Airport board**: the arrivals and departures seen for the airport you name, or for the busiest one nearby.
 - **Overhead log**: "what was that?" The last few aircraft that passed right over you, with when, how high and where
   they were going.
-- **Space station** (off until you turn it on): the passes you could really see, which means a dark sky here with the
-  station in sunlight, with the cloud forecast for each. A notice comes the evening before and half an hour before a good
-  one, and stays until you press the button; then a live view of the sky shows where to look. The radar marks where the station is whenever it is above the horizon:
-  yellow if you could see it, orange if cloud may spoil it, grey if not.
+- **Space station** (off until you turn it on): when you could really see the ISS, which takes a dark sky here, the
+  station in sunlight, and no cloud. Notices come before a good pass, a live view shows where to look, and a marker on the
+  radar shows where it is. [How it works, the colours and the controls](docs/space-station.md).
 - Press the button twice to step through the pages, once to come back to the scope. Or have them change on a timer.
 
 <p align="center"><img src="docs/img/pages.png" width="760" alt="The weather page, the airport board and the overhead log"></p>
+
+<p align="center">
+  <img src="docs/img/iss-pages.png" width="760" alt="The space station's passes, the live view counting down to one, and the live view during it"><br>
+  <sub>The space station: when to look, where to look, and following it across the sky</sub>
+</p>
+<p align="center">
+  <img src="docs/img/iss-marker.png" width="760" alt="The space station's marker on the radar in yellow, orange and grey"><br>
+  <sub>Its marker on the radar: yellow, go and look; orange, there may be cloud; grey, not visible</sub>
+</p>
 
 **It tells you when something interesting turns up**
 - A notice when a military aircraft comes into view, or any type on your own list (an A380, a Spitfire, whatever you
