@@ -86,6 +86,15 @@ Named for Radar O'Reilly, who always heard the choppers first.
 
 <p align="center"><img src="docs/img/pages.png" width="760" alt="The weather page, the airport board and the overhead log"></p>
 
+<p align="center">
+  <img src="docs/img/iss-pages.png" width="760" alt="The space station's passes, the live view counting down to one, and the live view during it"><br>
+  <sub>The space station: when to look, where to look, and following it across the sky</sub>
+</p>
+<p align="center">
+  <img src="docs/img/iss-marker.png" width="760" alt="The space station's marker on the radar in yellow, orange and grey"><br>
+  <sub>Its marker on the radar: yellow, go and look; orange, there may be cloud; grey, not visible</sub>
+</p>
+
 **It tells you when something interesting turns up**
 - A notice when a military aircraft comes into view, or any type on your own list (an A380, a Spitfire, whatever you
   would look up for).
