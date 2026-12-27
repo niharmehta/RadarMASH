@@ -4,6 +4,7 @@
 // The screens other than the radar scope, and what feeds them:
 //   weather   the conditions now and the next three days, with the wind drawn round the rim
 //   board     aircraft seen going to or from one airport
+//   iss       when the space station can be seen (see iss.h)
 //   log       "what was that?": the aircraft that lately passed close overhead
 // plus the notice for an unusual visitor, and night dimming. All portable, like the rest of core.
 #pragma once
@@ -12,8 +13,8 @@
 
 namespace rm {
 
-enum class Page : uint8_t { Radar, Weather, Board, Log, Count };
-const char *pageName(Page p);                         // "radar", "weather", "board", "log"
+enum class Page : uint8_t { Radar, Weather, Board, Log, Iss, Count };
+const char *pageName(Page p);                         // "radar", "weather", "board", "log", "iss"
 bool pageByName(const char *name, Page &out);
 Page nextPage(const Settings &s, Page current);       // the next page that is switched on; the radar always is
 
@@ -69,6 +70,7 @@ struct Sightings {
 };
 
 // Everything the pages draw from. Owned by the caller, who points Radar::pages at it.
+struct IssWatch;                                       // see iss.h
 struct PageData {
   Weather wx;
   bool wx_wanted = false;     // false: there is no position to ask the weather for
@@ -77,6 +79,7 @@ struct PageData {
   Units units = Units::MetricKmh;
   float overhead_km = 3;      // how close counts as "overhead" for the log
   int utc_offset_min = 0;     // for showing when things were seen
+  const IssWatch *iss = nullptr;
 };
 void boardAirport(const PageData &d, char out[5]);    // the airport the board is showing; "" if none yet
 void drawPage(Canvas &c, const Radar &r, const PageData &d);   // r.page says which; the radar page is not drawn here

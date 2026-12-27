@@ -18,6 +18,7 @@
 #include "wifi_html.h"
 #include "live.h"
 #include "logos.h"
+#include "../core/iss.h"
 #include "tiles.h"
 #include <arpa/inet.h>
 #include <chrono>
@@ -45,6 +46,8 @@ static Live live;
 static Watch watch;                        // the worldwide emergency watch
 static PageData pages;                     // what the weather, board and log pages draw from
 static Visitors visitors;                  // notices for unusual aircraft
+static IssWatch iss;                       // when the space station can be seen
+static long time_shift = 0;                // --at: seconds to add to the real time, for trying a pass out
 static int shot_clock = -1;                // still frames: the time to show, or none
 static SimLogos logos;                     // airline logos, if the settings name a source
 static ScopeCache scope_cache;             // the same speed-up the device uses, so the simulator shows the same picture
@@ -98,7 +101,7 @@ static void applyConfig() {
   live.enabled = cfg.wantsLive();
   live.alerts = cfg.set.alerts; live.watch = &watch;
   // The weather service is only asked when something needs it: the clock's zone, the weather page or dimming by the sun.
-  live.zone_wanted = cfg.home_set && (cfg.utc_auto || cfg.set.page_weather || cfg.night == 1); live.zone_lat = cfg.home_lat; live.zone_lon = cfg.home_lon;
+  live.zone_wanted = cfg.home_set && (cfg.utc_auto || cfg.set.page_weather || cfg.night == 1 || cfg.set.iss); live.zone_lat = cfg.home_lat; live.zone_lon = cfg.home_lon;
   tiles.url_template = cfg.map_url;
   tiles.verify_certs = live.verify_certs = logos.verify_certs = cfg.verify_certs;
   logos.url_template = cfg.logo_url;
@@ -107,6 +110,9 @@ static void applyConfig() {
   radar.pages = &pages;
   pages.wx_wanted = live.zone_wanted;
   radar.logos = &logos;
+  pages.iss = &iss;
+  if (moved) iss.n = 0;                    // passes are for one place only
+  live.iss_wanted = cfg.home_set && cfg.set.iss; live.iss = &iss; live.time_shift = time_shift;
   if (was_live != live.enabled || moved) { radar.count = 0; radar.selected = -1; live.last_count = -1; live.last_ok = 0; }   // a different sky
 }
 
@@ -144,15 +150,19 @@ static void render(uint32_t t) {
     if (save_settings && t - noted > 2000) { noted = t; afterUpdate(); }
   }
   watch.tick(radar, t, radar.set.alerts && (live.enabled || !save_settings));
-  visitors.tick(radar, t, radar.set.visitors);
   if (save_settings) {
     pages.wx = live.wx;
     pages.utc_offset_min = cfg.utc_auto ? (live.zone_known ? live.zone_min : 0) : cfg.utc_offset_min;
+    iss.cloud_now = pages.wx.have ? pages.wx.cloud : -1;
+    iss.tick(radar, watch, cfg.home_lat, cfg.home_lon, (long long)time(nullptr) + time_shift, pages.utc_offset_min,
+             isNight(cfg.night, radar.clock_min, pages.wx, cfg.night_start_min, cfg.night_end_min), t);
     pageTick(radar, watch, cfg.page_cycle_s, t);
   }
+  visitors.tick(radar, t, radar.set.visitors);
+  iss.notice(radar);
   if (save_settings) {                     // serving: the real time. Automatic zone not known yet: UTC, marked Z
     bool zoned = !cfg.utc_auto || live.zone_known;
-    radar.clock_min = (int16_t)clockMinutes((long long)time(nullptr), cfg.utc_auto ? (live.zone_known ? live.zone_min : 0) : cfg.utc_offset_min);
+    radar.clock_min = (int16_t)clockMinutes((long long)time(nullptr) + time_shift, cfg.utc_auto ? (live.zone_known ? live.zone_min : 0) : cfg.utc_offset_min);
     radar.clock_utc = !zoned;
   } else { radar.clock_min = (int16_t)shot_clock; radar.clock_utc = false; }
   ensureMap();
@@ -310,6 +320,11 @@ static std::string doRequest(const std::vector<std::pair<std::string, std::strin
   for (const auto &kv : pairs) {
     if (kv.first == "key") continue;
     if (kv.first == "alert" && kv.second == "test") { startAlertTest(); continue; }
+    if (kv.first == "iss" && kv.second == "preview") {
+      if (radar.set.iss && iss.preview(nowMs())) continue;
+      code = 400;
+      return "{\"error\":\"no pass to show yet\"}";
+    }
     char json[96];
     Cmd c = command(kv.first.c_str(), kv.second.c_str(), radar, watch, nowMs(), json, sizeof json);
     if (c == Cmd::Settings) {
@@ -363,6 +378,7 @@ static int serve(int port) {
         if (!configFromJson(body.data(), body.size(), cfg)) respondText(fd, "{\"error\":\"not JSON\"}", "application/json", 400);
         else { applyConfig(); saveConfig(); respondText(fd, settingsJson(), "application/json"); }
       }
+      else if (path == "/api/iss") { char b[2000]; respond(fd, "application/json", b, issJson(radar.set, iss, b, sizeof b)); }
       else if (path == "/api/status") respondText(fd, statusJson(), "application/json");
       else if (path == "/api/fonts") { char b[600]; respond(fd, "application/json", b, fontsJson(b, sizeof b)); }
       else if (path == "/api/press" && post) { doPress(Press::Short, radar, watch, nowMs()); respondText(fd, "ok"); }
@@ -434,6 +450,7 @@ int main(int argc, char **argv) {
   bool want_card = false;
   const char *want_page = nullptr; int visitor_demo = -1;
   const char *on[8]; int n_on = 0;
+  const char *orbit = nullptr; int cloud = -1, zone = 0; long at = 0;
   double home_lat = 0, home_lon = 0;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -454,9 +471,13 @@ int main(int argc, char **argv) {
     else if (a == "--visitor" && i + 1 < argc) visitor_demo = atoi(argv[++i]);  // still frames: this demo aircraft is an unusual visitor
     else if (a == "--alert" && i + 1 < argc) alert_demo = atoi(argv[++i]);      // still frames: this demo aircraft squawks 7700
     else if (a == "--clock" && i + 1 < argc) { int hh, mm; if (sscanf(argv[++i], "%d:%d", &hh, &mm) == 2) shot_clock = (hh % 24) * 60 + mm % 60; }
+    else if (a == "--at" && i + 1 < argc) { at = strtol(argv[++i], nullptr, 10); time_shift = at - (long)time(nullptr); }   // unix seconds: start as if it were then
+    else if (a == "--orbit" && i + 1 < argc) orbit = argv[++i];              // still frames: the space station's orbit, from a file
+    else if (a == "--clouds" && i + 1 < argc) cloud = atoi(argv[++i]);       // still frames: per cent of cloud for its passes
+    else if (a == "--zone" && i + 1 < argc) zone = atoi(argv[++i]);          // still frames: minutes ahead of UTC
     else if (a == "--home" && i + 1 < argc) have_home = sscanf(argv[++i], "%lf,%lf", &home_lat, &home_lon) == 2;
     else {
-      fprintf(stderr, "usage: %s [--port n] [--live --home lat,lon] [--no-map]\n       %s --shot out.bmp [--t ms] [--select n] [--range km] [--map] [--style 0-2] [--font id] [--on switch]\n", argv[0], argv[0]);
+      fprintf(stderr, "usage: %s [--port n] [--live --home lat,lon] [--no-map] [--at unix-seconds]\n       %s --shot out.bmp [--t ms] [--select n] [--range km] [--map] [--style 0-2] [--font id] [--on switch]\n", argv[0], argv[0]);
       return 2;
     }
   }
@@ -503,6 +524,20 @@ int main(int argc, char **argv) {
     radar.ac[visitor_demo].shape = Shape::Military;
     snprintf(radar.ac[visitor_demo].type, sizeof radar.ac[visitor_demo].type, "A400");
     visitors.check(radar, cfg.visitor_types, false, t);
+  }
+  if (orbit) {
+    char text[400];
+    FILE *f = fopen(orbit, "rb");
+    const size_t got = f ? fread(text, 1, sizeof text, f) : 0;
+    if (f) fclose(f);
+    if (!parseOrbit(text, got, iss.orbit)) { fprintf(stderr, "no orbit in %s\n", orbit); return 2; }
+    radar.set.iss = true;
+    iss.search(cfg.home_lat, cfg.home_lon, at - 600);
+    while (!iss.more(1000)) {}
+    if (cloud >= 0) { iss.cloud_from = at - 7200; iss.clouds = sizeof iss.cloud; memset(iss.cloud, cloud > 100 ? 100 : cloud, sizeof iss.cloud); }
+    shot_clock = clockMinutes(at, zone);
+    pages.wx_wanted = true; pages.utc_offset_min = zone;
+    iss.tick(radar, watch, cfg.home_lat, cfg.home_lon, at, zone, false, t);
   }
   if (want_page) {
     Page p;

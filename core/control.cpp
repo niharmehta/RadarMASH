@@ -35,6 +35,7 @@ void doPress(Press p, Radar &r, Watch &w, uint32_t now) {
     case Press::Short:
       if (w.press(r, now)) setPage(r, Page::Radar, now);              // going to look at an emergency, or coming home
       else if (r.page != (uint8_t)Page::Radar) setPage(r, Page::Radar, now);
+      else if (r.notice_up) r.notice_clear = true;                    // this press is only for the notice
       else r.shortPress();
       break;
     case Press::Double: setPage(r, nextPage(r.set, (Page)r.page), now); break;
@@ -76,7 +77,7 @@ static bool isNumber(const char *v) {
 // Settings a one-line request may change: what is on the screen, not where data comes from or where the radar is.
 static const char *const NUMBERS[] = {"brightness", "map_style", "map_brightness", "max_aircraft", "map_detail", "sweep_seconds", "sweep_glow", "refresh_s",
                                       "range_km", "night", "night_brightness", "night_start_min", "night_end_min", "units", "page_cycle_s",
-                                      "overhead_km", nullptr};
+                                      "overhead_km", "iss_from_min", "iss_until_min", "iss_min_el", "iss_notice_min", "iss_show_min", nullptr};
 static const char *const WORDS[] = {"font", "board_airport", nullptr};
 
 Cmd command(const char *name, const char *value, Radar &r, Watch &w, uint32_t now, char *json, size_t n) {

@@ -43,6 +43,7 @@
 #include "control.h"
 #include "feed.h"
 #include "flash_mode.h"
+#include "iss.h"
 #include "networks.h"
 #include "panel_init.h"
 #include "pages.h"
@@ -83,6 +84,8 @@ static bool clock_auto = true, zone_known = false;  // the clock: time zone from
 static int clock_offset_min = 0, zone_min = 0;
 static PageData pages;                              // what the weather, board and log pages draw from; guarded by the radar lock
 static Visitors visitors;                           // notices for unusual aircraft; guarded by the radar lock
+static IssWatch iss;                                       // when the space station can be seen
+static bool nightNow();
 static Button button;
 static char api_key_now[25] = "";                   // the control key in force (a copy of the setting; empty for none)
 static char visitor_types[96] = "";
@@ -339,7 +342,11 @@ static void drawFrame(bool demo) {
     if (t0 - noted > 2000) { noted = t0; pages.seen.note(radar, (long long)time(nullptr), t0); }
   }
   watch.tick(radar, t0, radar.set.alerts && live_mode);
+  iss.cloud_now = pages.wx.have ? pages.wx.cloud : -1;
+  iss.tick(radar, watch, watch.away ? watch.back_lat : radar.home_lat, watch.away ? watch.back_lon : radar.home_lon, (long long)time(nullptr),
+           clock_auto ? (zone_known ? zone_min : 0) : clock_offset_min, nightNow(), t0);
   visitors.tick(radar, t0, radar.set.visitors);
+  iss.notice(radar);
   pageTick(radar, watch, page_cycle_s, t0);
   pages.utc_offset_min = clock_auto ? (zone_known ? zone_min : 0) : clock_offset_min;
   radar.clock_min = (int16_t)clockMinutes((long long)time(nullptr), clock_auto ? (zone_known ? zone_min : 0) : clock_offset_min);
@@ -398,6 +405,7 @@ static int links_opened = 0, links_reused = 0;
 // The last request that failed: its HTTP code (429 is the site saying "too many requests"; below 1, no answer; -200, an
 // empty answer) and when. Shown in /api/status, because "the feed had an error" does not say whose fault it was.
 static int fail_code = 0; static uint32_t fail_ms = 0;
+static int last_code = 0;                           // and the code of the last request of all
 
 static void closeLink() {
   if (kept_link) { kept_link->tls.stop(); delete kept_link; kept_link = nullptr; }
@@ -436,7 +444,7 @@ static void doneLink(bool all_read) {
 }
 
 static bool httpsGet(const String &url, String &body) {
-  int code = getLink(url);
+  int code = last_code = getLink(url);
   bool ok = code == 200 || code == 404;             // 404 is the route service's "unknown callsign"
   if (ok) body = kept_link->http.getString();
   if (!ok || !body.length()) { fail_code = code == 200 ? -200 : code; fail_ms = millis() | 1; }
@@ -942,6 +950,73 @@ static void fetchOneLogo() {
   if (made) heap_caps_free(made);
 }
 
+// ---- the space station ----
+// The orbit is asked for twice a day and kept with the settings, so that a restart does not mean asking again: the site
+// that gives it out asks people not to. Working out the passes is a lot of arithmetic for this processor, which has no
+// hardware for double precision, so it is done in small pieces between the updates of the aircraft.
+static IssWatch *iss_work = nullptr;                 // worked out here, then handed over (in PSRAM when there is some)
+static bool iss_wanted = false;
+static double iss_lat = 1e9, iss_lon = 1e9;
+static long long orbit_at = 0, passes_at = 0;        // unix seconds; orbit_at is when it was last asked for, kept across restarts
+static uint32_t clouds_ms = 0;
+static int orbit_code = 0;                           // CelesTrak's last answer (/api/status)
+static uint32_t iss_calc_us = 0, iss_worst_us = 0;   // how long the last search took, and its longest piece (/api/status)
+static void keepOrbit(const String &text, long long when);
+static String keptOrbit(long long &when);
+
+static void lookupIss(bool online) {
+  bool want; double lat, lon;
+  { Lock lock; want = iss_wanted; lat = zone_lat; lon = zone_lon; }
+  const long long now = (long long)time(nullptr);
+  if (!want || now < 1700000000LL) return;             // passes need the right time
+  bool fresh = lat != iss_lat || lon != iss_lon;
+  if (!iss_work) {
+    void *mem = heap_caps_malloc(sizeof(IssWatch), psramOk() ? MALLOC_CAP_SPIRAM : MALLOC_CAP_DEFAULT);
+    if (!mem) return;
+    iss_work = new (mem) IssWatch();
+    const String kept = keptOrbit(orbit_at);
+    if (orbit_at > now) orbit_at = 0;
+    parseOrbit(kept.c_str(), kept.length(), iss_work->orbit);
+  }
+  if (fresh) { iss_lat = lat; iss_lon = lon; clouds_ms = 0; }
+  if (online && now - orbit_at >= ISS_ORBIT_EVERY_S) {
+    String body;
+    bool ok = httpsGet(ISS_ORBIT, body) && parseOrbit(body.c_str(), body.length(), iss_work->orbit);
+    orbit_code = last_code;
+    orbit_at = now - ISS_ORBIT_EVERY_S + orbitAgainIn(orbit_code, ok);
+    if (!ok && !iss_work->orbit.ok) { body = String(); ok = httpsGet(ISS_ORBIT_BACKUP, body) && parseOrbit(body.c_str(), body.length(), iss_work->orbit); }
+    if (ok) keepOrbit(body, orbit_at);
+    fresh |= ok;
+    Lock lock;
+    iss.no_orbit = !iss_work->orbit.ok;
+  }
+  if (online && (!clouds_ms || millis() - clouds_ms >= ISS_CLOUDS_EVERY_S * 1000UL)) {
+    String url = ISS_CLOUDS, body;
+    url.replace("{lat}", String(lat, 2)); url.replace("{lon}", String(lon, 2));
+    const bool ok = httpsGet(url, body) && parseClouds(body.c_str(), body.length(), *iss_work);
+    clouds_ms = (ok ? millis() : millis() - (ISS_CLOUDS_EVERY_S - 300) * 1000UL) | 1;   // or again in five minutes
+    if (ok) { Lock lock; memcpy(iss.cloud, iss_work->cloud, sizeof iss.cloud); iss.clouds = iss_work->clouds; iss.cloud_from = iss_work->cloud_from; }
+  }
+  if (iss_work->orbit.ok && (fresh || now - passes_at >= 6 * 3600)) {
+    passes_at = now; iss_calc_us = iss_worst_us = 0;
+    iss_work->search(lat, lon, now - 600);                                          // from a little way back, in case one is on
+  }
+}
+// One small piece of the search, if there is one going. Called while the feed task has nothing better to do.
+static void searchIss() {
+  if (!iss_work || !iss_work->searching()) return;
+  const uint32_t t = micros();
+  const bool done = iss_work->more(10);
+  const uint32_t took = micros() - t;
+  iss_calc_us += took;
+  if (took > iss_worst_us) iss_worst_us = took;
+  if (!done) return;
+  Lock lock;
+  if (iss_lat != zone_lat || iss_lon != zone_lon) return;                           // moved meanwhile: these are for the wrong place
+  iss.orbit = iss_work->orbit; iss.n = iss_work->n; iss.track_for = 0;
+  memcpy(iss.pass, iss_work->pass, sizeof iss.pass);
+}
+
 static void feedTask(void *) {
   fresh = (Aircraft *)heap_caps_malloc(sizeof(Aircraft) * MAX_AIRCRAFT, psramOk() ? MALLOC_CAP_SPIRAM : MALLOC_CAP_DEFAULT);
   for (int i = 0; fresh && i < MAX_AIRCRAFT; i++) new (&fresh[i]) Aircraft();
@@ -951,11 +1026,15 @@ static void feedTask(void *) {
     if (link_wanted) { closeLink(); vTaskDelay(pdMS_TO_TICKS(100)); continue; }
     updateMap(); fetchOneLogo();                             // these can work from the kept copies before Wi-Fi is up
     if (WiFi.status() == WL_CONNECTED) { lookupZone(); watchWorld(); }
+    lookupIss(WiFi.status() == WL_CONNECTED);
     if (fresh && route_cache && live_mode && WiFi.status() == WL_CONNECTED) { pollFeed(); lookupRoutes(); }
     uint32_t every = (uint32_t)constrain(refresh_s, 2, 300) * 1000UL, took = millis() - began;
     if (!live_mode || every > 30000 || WiFi.status() != WL_CONNECTED) closeLink();    // not worth the memory
     uint32_t rest = took < every ? every - took : 200;
-    for (uint32_t from = millis(); millis() - from < rest && !link_wanted; ) vTaskDelay(pdMS_TO_TICKS(min<uint32_t>(100, rest)));
+    for (uint32_t from = millis(); millis() - from < rest && !link_wanted; ) {
+      searchIss();
+      vTaskDelay(pdMS_TO_TICKS(iss_work && iss_work->searching() ? 10 : min<uint32_t>(100, rest)));
+    }
   }
 }
 
@@ -1038,6 +1117,8 @@ static bool savedWifi(char *ssid_out) {             // the network the driver ha
 // in RadarMASH's own store, and the driver's store goes on holding the one joined last: that is where the original
 // firmware and RadarMASH up to 0.3.0 look, and so they still find a network that works.
 static Preferences prefs;                           // RadarMASH's own store (NVS, under its own name)
+static void keepOrbit(const String &text, long long when) { prefs.putString("orbit", text); prefs.putLong64("orbit_at", when); }
+static String keptOrbit(long long &when) { when = prefs.getLong64("orbit_at", 0); return prefs.getString("orbit", ""); }
 static SavedNetworks known;
 static bool storeKnown(const SavedNetworks &list) {
   uint8_t buf[NETWORKS_BYTES_MAX];
@@ -1446,13 +1527,14 @@ static void applyConfig() {                         // caller holds the lock (or
   watch.comeHome(radar);                            // settings are about home: if the scope is away at an emergency, come back
   clock_auto = cfg.utc_auto; clock_offset_min = cfg.utc_offset_min;
   // The weather service is only asked when something needs it: the clock's zone, the weather page or dimming by the sun.
-  zone_wanted = cfg.home_set && (cfg.utc_auto || cfg.set.page_weather || cfg.night == 1); zone_lat = cfg.home_lat; zone_lon = cfg.home_lon;
+  zone_wanted = cfg.home_set && (cfg.utc_auto || cfg.set.page_weather || cfg.night == 1 || cfg.set.iss); zone_lat = cfg.home_lat; zone_lon = cfg.home_lon;
   pages.wx_wanted = zone_wanted; pages.units = cfg.units; pages.overhead_km = cfg.overhead_km;
   snprintf(pages.airport, sizeof pages.airport, "%s", cfg.board_airport);
   snprintf(api_key_now, sizeof api_key_now, "%s", cfg.api_key);
   snprintf(visitor_types, sizeof visitor_types, "%s", cfg.visitor_types);
   page_cycle_s = cfg.page_cycle_s;
-  radar.pages = &pages;
+  radar.pages = &pages; pages.iss = &iss;
+  iss_wanted = cfg.home_set && cfg.set.iss;
   bool was_live = live_mode, moved = radar.home_lat != cfg.home_lat || radar.home_lon != cfg.home_lon;
   radar.set = cfg.set;
   radar.set.units = cfg.units;
@@ -1464,12 +1546,14 @@ static void applyConfig() {                         // caller holds the lock (or
   if (logo_url != cfg.logo_url) { logo_url = cfg.logo_url; device_logos.forgetAll(); }   // a different source: start again
   snprintf(map_credit, sizeof map_credit, "%s", cfg.map_credit);
   snprintf(radar.map_credit, sizeof radar.map_credit, "%s", cfg.map_credit);
+  if (moved) iss.n = 0;                             // passes are for one place only
   live_mode = cfg.wantsLive();
   if (was_live != live_mode || moved) { radar.count = 0; radar.selected = -1; feed_count = -1; feed_ok_ms = 0; }   // a different sky
   brightness = cfg.brightness * 1023 / 100;
 }
 // The backlight follows the setting, or the night setting when it is night. Called on a change and once a second.
 static bool night_now = false;
+static bool nightNow() { return night_now; }
 static void applyBacklight() {
   int clock_min; Weather wx;
   { Lock lock; clock_min = radar.clock_min; wx = pages.wx; }
@@ -1634,6 +1718,7 @@ static void hStatus() {
   j += ",\"emergency\":\"" + String(watch.have ? watch.target.callsign : "") + "\",\"away\":" + String(watch.away ? "true" : "false") + ",\"watch_polls\":" + String(watch_polls) + ",\"why_home\":\"" + String(watch.why_home) + "\"";
   j += ",\"page\":\"" + String(pageName((Page)radar.page)) + "\",\"night\":" + String(night_now ? "true" : "false") + ",\"weather\":" + String(pages.wx.have ? "true" : "false") +
        ",\"weather_fetches\":" + String(weather_fetches) + ",\"sightings\":" + String(pages.seen.n) + ",\"key_set\":" + String(api_key_now[0] ? "true" : "false");
+  j += ",\"iss_passes\":" + String(iss.n) + ",\"iss_calc_ms\":" + String(iss_calc_us / 1000) + ",\"iss_worst_us\":" + String(iss_worst_us) + ",\"orbit_code\":" + String(orbit_code);
   j += ",\"zone_min\":" + String(zone_known ? zone_min : -9999);
   j += ",\"flash_quad\":" + String(flash_mode::fourWire() ? "true" : "false");
   j += ",\"panel_err\":" + String((int)panel_err) + ",\"cache\":" + String(radar.cache ? "true" : "false");
@@ -1644,6 +1729,12 @@ static void hStatus() {
   server.send(200, "application/json", j);
 }
 
+static void hIss() {
+  char buf[2000];
+  size_t n;
+  { Lock lock; n = issJson(radar.set, iss, buf, sizeof buf); }
+  server.send(n ? 200 : 500, "application/json", n ? buf : "{}");
+}
 static void hSettingsGet() {
   char buf[CONFIG_JSON_MAX];
   { Lock lock; currentConfigJson(buf, sizeof buf); }
@@ -1690,6 +1781,13 @@ static void hDo() {
     String name = server.argName(i), value = server.arg(i);
     if (name == "key" || name == "plain") continue;
     if (name == "alert" && value == "test") { startAlertTest(); continue; }
+    if (name == "iss" && value == "preview") {
+      bool playing;
+      { Lock lock; playing = radar.set.iss && iss.preview(millis()); }
+      if (playing) continue;
+      server.send(400, "application/json", "{\"error\":\"no pass to show yet\"}");
+      return;
+    }
     char json[96];
     Cmd c;
     {
@@ -1901,6 +1999,7 @@ void setup() {
   server.on("/api/settings", HTTP_GET, KEYED(hSettingsGet));
   server.on("/api/settings", HTTP_POST, KEYED(hSettingsPost));
   server.on("/api/fonts", hFonts);
+  server.on("/api/iss", HTTP_GET, KEYED(hIss));
   server.on("/api/do", KEYED(hDo));                    // any method: GET for a Stream Deck, PUT or POST for the tidy-minded
   server.on("/api/press", HTTP_POST, KEYED(hPress));
   server.on("/api/double", HTTP_POST, KEYED(hDouble));

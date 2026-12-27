@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pages.h"
 #include "alert.h"
+#include "iss.h"
 #include "json.h"
 #include <math.h>
 #include <stdio.h>
@@ -14,7 +15,7 @@ static const Color COL_RING = rgb(0, 120, 60), COL_DIM = rgb(0, 150, 80), COL_TE
 static const Color COL_BLUE = rgb(120, 220, 255), COL_AMBER = rgb(255, 190, 60), COL_GREY = rgb(150, 150, 150), COL_CLOUD = rgb(190, 196, 204);
 
 // ---- which page ----
-static const char *const PAGE_NAMES[] = {"radar", "weather", "board", "log"};
+static const char *const PAGE_NAMES[] = {"radar", "weather", "board", "log", "iss"};
 const char *pageName(Page p) { return (int)p < (int)Page::Count ? PAGE_NAMES[(int)p] : "radar"; }
 bool pageByName(const char *name, Page &out) {
   for (int i = 0; i < (int)Page::Count; i++)
@@ -22,7 +23,7 @@ bool pageByName(const char *name, Page &out) {
   return false;
 }
 static bool pageOn(const Settings &s, Page p) {
-  return p == Page::Radar || (p == Page::Weather && s.page_weather) || (p == Page::Board && s.page_board) || (p == Page::Log && s.page_log);
+  return p == Page::Radar || (p == Page::Weather && s.page_weather) || (p == Page::Board && s.page_board) || (p == Page::Log && s.page_log) || (p == Page::Iss && s.iss);
 }
 Page nextPage(const Settings &s, Page cur) {
   for (int step = 1; step <= (int)Page::Count; step++) {
@@ -385,6 +386,7 @@ void drawPage(Canvas &c, const Radar &r, const PageData &d) {
     case Page::Weather: drawWeather(c, d); break;
     case Page::Board: drawBoard(c, d); break;
     case Page::Log: drawLog(c, r.set, d); break;
+    case Page::Iss: drawIss(c, r, d); break;
     default: break;
   }
 }

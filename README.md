@@ -79,6 +79,9 @@ Named for Radar O'Reilly, who always heard the choppers first.
 - **Airport board**: the arrivals and departures seen for the airport you name, or for the busiest one nearby.
 - **Overhead log**: "what was that?" The last few aircraft that passed right over you, with when, how high and where
   they were going.
+- **Space station** (off until you turn it on): when you could really see the ISS, which takes a dark sky here, the
+  station in sunlight, and no cloud. Notices come before a good pass, a live view shows where to look, and a marker on the
+  radar shows where it is. [How it works, the colours and the controls](docs/space-station.md).
 - Press the button twice to step through the pages, once to come back to the scope. Or have them change on a timer.
 
 <p align="center"><img src="docs/img/pages.png" width="760" alt="The weather page, the airport board and the overhead log"></p>
@@ -191,6 +194,7 @@ RadarMASH leans on free services run by enthusiasts. Please be gentle with them:
 | Aircraft positions | [adsb.fi](https://adsb.fi), [adsb.lol](https://adsb.lol) | Refreshed every 5 seconds by default. If one stops answering, the other is used. |
 | Airline and route | [adsbdb](https://www.adsbdb.com), then [hexdb](https://hexdb.io) | Looked up once per flight and checked against the aircraft. |
 | Emergency watch | [adsb.fi](https://adsb.fi), [adsb.lol](https://adsb.lol) | Once a minute: is anyone, anywhere, squawking 7700? Can be switched off. |
+| Space station | [CelesTrak](https://celestrak.org), or [Where the ISS at?](https://wheretheiss.at) if it does not answer | Only if you turn ISS passes on. Its orbit, twice a day; your position is not sent. The clouds come from Open-Meteo, once an hour. |
 | Weather and time zone | [Open-Meteo](https://open-meteo.com) | One request every 15 minutes, with your position rounded to about a kilometre. Not asked at all if you set the time zone by hand, switch the weather page off and do not dim by the sun. |
 | Map | [OpenStreetMap](https://www.openstreetmap.org/copyright) by default | Its [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) applies. Map data © OpenStreetMap contributors, shown on screen. |
 
@@ -241,6 +245,7 @@ and that must give exactly the same picture as drawing it whole.
     POST /api/settings            any subset, e.g. {"trails": false, "range_km": 80}
     GET  /api/status              what the radar is doing
     POST /api/press, /api/double, /api/hold    the button: one press, two, held
+    GET  /api/iss                 the space station's coming passes, for home automation
     POST /api/alert-test          pretend there is an emergency for three minutes, to try the notice
     GET  /api/do?name=value&...   remote control, below
 
@@ -260,14 +265,15 @@ in one request, and the reply says what is showing:
 
 | Name | Values | What it does |
 |---|---|---|
-| `page` | `radar` `weather` `board` `log` `next` | Show a page |
+| `page` | `radar` `weather` `board` `log` `iss` `next` | Show a page |
 | `press` | `short` `double` `long` | The same as the button |
 | `range` | `10` `20` `40` `80` `160` `next` | Set the range |
 | `brightness` | `1` to `100` | Backlight |
 | `select` | a callsign | Highlight that aircraft |
 | `alert` | `look` `home` `test` | Go to the emergency on offer, come back, or try a pretend one |
+| `iss` | `on` `off` `preview` | Space station passes on or off, or play the next one now |
 | any switch | `on` `off` `toggle` | `sweep` `rings` `labels` `altitude` `trails` `fade` `shapes` `auto_cycle` `tag` `card` `map` `declutter` `logos` `clock` `alerts` `visitors` `auto_range` `type_names` `metric` and the rest: the names are the ones in `/api/settings` |
-| a few numbers | | `map_style` `map_brightness` `max_aircraft` `sweep_seconds` `sweep_glow` `refresh_s` `night` `night_brightness` `units` `page_cycle_s` `overhead_km` |
+| a few numbers | | `map_style` `map_brightness` `max_aircraft` `sweep_seconds` `sweep_glow` `refresh_s` `night` `night_brightness` `units` `page_cycle_s` `overhead_km` `iss_from_min` `iss_until_min` `iss_min_el` `iss_notice_min` `iss_show_min` |
 
 It deliberately cannot change where the radar is, where its data comes from, or the key: those stay on the settings page.
 
